@@ -48,9 +48,8 @@ class QobuzDL:
         cover_og_quality=False,
         no_cover=False,
         downloads_db=None,
-        folder_format="{artist} - {album} ({year}) [{bit_depth}B-"
-        "{sampling_rate}kHz]",
-        track_format="{tracknumber}. {tracktitle}",
+        folder_format=downloader.DEFAULT_FOLDER,
+        track_format=downloader.DEFAULT_TRACK,
         smart_discography=False,
     ):
         self.directory = create_and_return_dir(directory)
@@ -103,7 +102,8 @@ class QobuzDL:
                 self.track_format,
             )
             dloader.download_id_by_type(not album)
-            handle_download_id(self.downloads_db, item_id, add_id=True)
+            if not dloader.failed_tracks:
+                handle_download_id(self.downloads_db, item_id, add_id=True)
         except (requests.exceptions.RequestException, NonStreamable) as e:
             logger.error(f"{RED}Error getting release: {e}. Skipping...")
 
@@ -139,9 +139,13 @@ class QobuzDL:
                 f"{YELLOW}Downloading all the music from {content_name} "
                 f"({url_type})!"
             )
-            new_path = create_and_return_dir(
-                os.path.join(self.directory, sanitize_filename(content_name))
-            )
+            if url_type == "artist" and self.folder_format.startswith("{artist}/"):
+                # The folder format already creates the artist folder
+                new_path = self.directory
+            else:
+                new_path = create_and_return_dir(
+                    os.path.join(self.directory, sanitize_filename(content_name))
+                )
 
             if self.smart_discography and url_type == "artist":
                 # change `save_space` and `skip_extras` for customization

@@ -125,7 +125,7 @@ Reset your config file
 qobuz-dl -r
 ```
 
-By default, `qobuz-dl` will skip already downloaded items by ID with the message `This release ID ({item_id}) was already downloaded`. To avoid this check, add the flag `--no-db` at the end of a command. In extreme cases (e.g. lost collection), you can run `qobuz-dl -p` to completely reset the database.
+By default, `qobuz-dl` skips tracks whose files already exist in the target folder. To also skip every release ID that was downloaded before, even if its files are gone, set `no_database = false` in the config file. The flag `--no-db` bypasses that check once, and `qobuz-dl -p` resets the database.
 
 ## Usage
 ```

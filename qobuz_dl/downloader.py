@@ -1,5 +1,6 @@
 import logging
 import os
+import time
 from typing import Tuple
 
 import requests
@@ -23,8 +24,11 @@ DEFAULT_FORMATS = {
     ],
 }
 
-DEFAULT_FOLDER = "{artist} - {album} ({year}) [{bit_depth}B-{sampling_rate}kHz]"
-DEFAULT_TRACK = "{tracknumber}. {tracktitle}"
+# Albums with several discs also get a "Disc N" folder inside the album folder
+DEFAULT_FOLDER = "{artist}/{album}"
+DEFAULT_TRACK = "{tracknumber} - {tracktitle}"
+
+DOWNLOAD_ATTEMPTS = 5
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +59,7 @@ class Download:
         self.no_cover = no_cover
         self.folder_format = folder_format or DEFAULT_FOLDER
         self.track_format = track_format or DEFAULT_TRACK
+        self.failed_tracks = []
 
     def download_id_by_type(self, track=True):
         if not track:
@@ -130,7 +135,7 @@ class Download:
             else:
                 logger.info(f"{OFF}Demo. Skipping")
             count = count + 1
-        logger.info(f"{GREEN}Completed")
+        self._log_result()
 
     def download_track(self):
         parse = self.client.get_track_url(self.item_id, self.quality)
@@ -169,6 +174,7 @@ class Download:
                     og_quality=self.cover_og_quality,
                 )
             is_mp3 = True if int(self.quality) == 5 else False
+            is_multiple = (meta["album"].get("media_count") or 1) > 1
             self._download_and_tag(
                 dirn,
                 1,
@@ -177,11 +183,43 @@ class Download:
                 meta,
                 True,
                 is_mp3,
-                False,
+                meta["media_number"] if is_multiple else None,
             )
         else:
             logger.info(f"{OFF}Demo. Skipping")
-        logger.info(f"{GREEN}Completed")
+        self._log_result()
+
+    def _log_result(self):
+        if not self.failed_tracks:
+            logger.info(f"{GREEN}Completed")
+            return
+        logger.error(
+            f"{RED}Incomplete. {len(self.failed_tracks)} track(s) failed:\n  "
+            + "\n  ".join(self.failed_tracks)
+            + "\nRun the same command again later to get only these."
+        )
+
+    def _download_with_retries(self, url, filename, track_id):
+        """Qobuz's servers sometimes close the connection after one byte.
+        Try again with a fresh URL. Returns False if every attempt failed.
+        """
+        for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+            try:
+                if attempt > 1:
+                    url = self.client.get_track_url(track_id, self.quality)["url"]
+                tqdm_download(url, filename, filename)
+                return True
+            except (requests.exceptions.RequestException, KeyError) as e:
+                # Only the error type: the message can contain the signed URL
+                reason = type(e).__name__
+            if attempt < DOWNLOAD_ATTEMPTS:
+                wait = 2**attempt
+                logger.info(
+                    f"{YELLOW}Download interrupted ({reason}). Attempt "
+                    f"{attempt + 1}/{DOWNLOAD_ATTEMPTS} in {wait} seconds"
+                )
+                time.sleep(wait)
+        return False
 
     def _download_and_tag(
         self,
@@ -209,7 +247,7 @@ class Download:
         filename = os.path.join(root_dir, f".{tmp_count:02}.tmp")
 
         # Determine the filename
-        track_title = track_metadata.get("title")
+        track_title = _get_title(track_metadata)
         artist = _safe_get(track_metadata, "performer", "name")
         filename_attr = self._get_filename_attr(artist, track_metadata, track_title)
 
@@ -222,7 +260,13 @@ class Download:
             logger.info(f"{OFF}{track_title} was already downloaded")
             return
 
-        tqdm_download(url, filename, filename)
+        if not self._download_with_retries(url, filename, track_metadata["id"]):
+            failed = os.path.basename(final_file)
+            if multiple:
+                failed = f"Disc {multiple}/{failed}"
+            logger.error(f"{RED}Skipping {failed}")
+            self.failed_tracks.append(failed)
+            return
         tag_function = metadata.tag_mp3 if is_mp3 else metadata.tag_flac
         try:
             tag_function(
@@ -254,7 +298,7 @@ class Download:
     @staticmethod
     def _get_track_attr(meta, track_title, bit_depth, sampling_rate):
         return {
-            "album": sanitize_filename(meta["album"]["title"]),
+            "album": sanitize_filename(_get_title(meta["album"])),
             "artist": sanitize_filename(meta["album"]["artist"]["name"]),
             "tracktitle": track_title,
             "year": meta["album"]["release_date_original"].split("-")[0],
@@ -306,25 +350,35 @@ class Download:
 
 
 def tqdm_download(url, fname, desc):
-    r = requests.get(url, allow_redirects=True, stream=True)
+    # timeout: seconds to connect, seconds without receiving any data
+    r = requests.get(url, allow_redirects=True, stream=True, timeout=(10, 60))
+    r.raise_for_status()
     total = int(r.headers.get("content-length", 0))
     download_size = 0
-    with open(fname, "wb") as file, tqdm(
-        total=total,
-        unit="iB",
-        unit_scale=True,
-        unit_divisor=1024,
-        desc=desc,
-        bar_format=CYAN + "{n_fmt}/{total_fmt} /// {desc}",
-    ) as bar:
-        for data in r.iter_content(chunk_size=1024):
-            size = file.write(data)
-            bar.update(size)
-            download_size += size
+    try:
+        with open(fname, "wb") as file, tqdm(
+            total=total,
+            unit="iB",
+            unit_scale=True,
+            unit_divisor=1024,
+            desc=desc,
+            bar_format=CYAN + "{n_fmt}/{total_fmt} /// {desc}",
+        ) as bar:
+            for data in r.iter_content(chunk_size=1024):
+                size = file.write(data)
+                bar.update(size)
+                download_size += size
 
-    if total != download_size:
-        # https://stackoverflow.com/questions/69919912/requests-iter-content-thinks-file-is-complete-but-its-not
-        raise ConnectionError("File download was interrupted for " + fname)
+        if total and total != download_size:
+            # https://stackoverflow.com/questions/69919912/requests-iter-content-thinks-file-is-complete-but-its-not
+            raise requests.exceptions.ConnectionError(
+                "File download was interrupted for " + fname
+            )
+    except BaseException:
+        # A partial cover or booklet would count as already downloaded
+        if os.path.isfile(fname):
+            os.remove(fname)
+        raise
 
 
 def _get_description(item: dict, track_title, multiple=None):

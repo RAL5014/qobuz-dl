@@ -95,7 +95,9 @@ def _reset_config(config_file):
     config["DEFAULT"]["og_cover"] = "false"
     config["DEFAULT"]["embed_art"] = "false"
     config["DEFAULT"]["no_cover"] = "false"
-    config["DEFAULT"]["no_database"] = "false"
+    # Existing files are skipped anyway. The ID database would also block
+    # releases whose files are incomplete or gone.
+    config["DEFAULT"]["no_database"] = "true"
     config["DEFAULT"]["folder_format"] = DEFAULT_FOLDER
     config["DEFAULT"]["track_format"] = DEFAULT_TRACK
     config["DEFAULT"]["smart_discography"] = "false"

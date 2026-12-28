@@ -41,7 +41,7 @@ def make_m3u(pl_directory):
     for local, dirs, files in os.walk(pl_directory):
         dirs.sort()
         audio_rel_files = [
-            os.path.join(os.path.basename(os.path.normpath(local)), file_)
+            os.path.relpath(os.path.join(local, file_), pl_directory)
             for file_ in files
             if os.path.splitext(file_)[-1] in EXTENSIONS
         ]
