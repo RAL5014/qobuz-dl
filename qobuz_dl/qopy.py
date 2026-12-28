@@ -17,13 +17,39 @@ from qobuz_dl.exceptions import (
 )
 from qobuz_dl.color import GREEN, YELLOW
 
-RESET = "Reset your credentials with 'qobuz-dl -r'"
+RESET = "Log in again with 'qobuz-dl oauth'"
+
+API_URL = "https://www.qobuz.com/api.json/0.2/"
 
 logger = logging.getLogger(__name__)
 
 
+def exchange_oauth_code(code, app_id, private_key):
+    """Trade the code from the browser login for a user auth token."""
+    try:
+        r = requests.get(
+            API_URL + "oauth/callback",
+            params={"code": code, "private_key": private_key, "app_id": app_id},
+            headers={"X-App-Id": str(app_id)},
+            timeout=30,
+        )
+    except requests.RequestException as error:
+        # "from None": the original error shows the URL, which has the code
+        raise AuthenticationError(
+            f"Could not reach Qobuz ({type(error).__name__})."
+        ) from None
+    if not r.ok:
+        raise AuthenticationError(
+            f"Qobuz rejected the login (HTTP {r.status_code}).\n" + RESET
+        )
+    token = r.json().get("token")
+    if not token:
+        raise AuthenticationError("Qobuz returned no login token.\n" + RESET)
+    return token
+
+
 class Client:
-    def __init__(self, email, pwd, app_id, secrets):
+    def __init__(self, token, app_id, secrets):
         logger.info(f"{YELLOW}Logging...")
         self.secrets = secrets
         self.id = str(app_id)
@@ -36,19 +62,13 @@ class Client:
 
             }
         )
-        self.base = "https://www.qobuz.com/api.json/0.2/"
+        self.base = API_URL
         self.sec = None
-        self.auth(email, pwd)
+        self.auth(token)
         self.cfg_setup()
 
     def api_call(self, epoint, **kwargs):
-        if epoint == "user/login":
-            params = {
-                "email": kwargs["email"],
-                "password": kwargs["pwd"],
-                "app_id": self.id,
-            }
-        elif epoint == "track/get":
+        if epoint == "track/get":
             params = {"track_id": kwargs["id"]}
         elif epoint == "album/get":
             params = {"album_id": kwargs["id"]}
@@ -106,14 +126,7 @@ class Client:
         else:
             params = kwargs
         r = self.session.get(self.base + epoint, params=params)
-        if epoint == "user/login":
-            if r.status_code == 401:
-                raise AuthenticationError("Invalid credentials.\n" + RESET)
-            elif r.status_code == 400:
-                raise InvalidAppIdError("Invalid app id.\n" + RESET)
-            else:
-                logger.info(f"{GREEN}Logged: OK")
-        elif (
+        if (
             epoint in ["track/getFileUrl", "favorite/getUserFavorites"]
             and r.status_code == 400
         ):
@@ -122,13 +135,25 @@ class Client:
         r.raise_for_status()
         return r.json()
 
-    def auth(self, email, pwd):
-        usr_info = self.api_call("user/login", email=email, pwd=pwd)
+    def auth(self, token):
+        # The token goes in a header: URLs end up in logs and error messages
+        self.session.headers.update({"X-User-Auth-Token": token})
+        r = self.session.post(
+            self.base + "user/login",
+            headers={"Content-Type": "text/plain;charset=UTF-8"},
+            data="extra=partner",
+        )
+        if r.status_code == 401:
+            raise AuthenticationError("Login expired or invalid.\n" + RESET)
+        elif r.status_code == 400:
+            raise InvalidAppIdError("Invalid app id.\n" + RESET)
+        r.raise_for_status()
+        usr_info = r.json()
         if not usr_info["user"]["credential"]["parameters"]:
             raise IneligibleError("Free accounts are not eligible to download tracks.")
-        self.uat = usr_info["user_auth_token"]
-        self.session.headers.update({"X-User-Auth-Token": self.uat})
+        self.uat = token
         self.label = usr_info["user"]["credential"]["parameters"]["short_label"]
+        logger.info(f"{GREEN}Logged: OK")
         logger.info(f"{GREEN}Membership: {self.label}")
 
     def multi_meta(self, epoint, key, id, type):

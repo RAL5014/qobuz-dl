@@ -55,6 +55,14 @@ def dl_args(subparsers):
     return download
 
 
+def oauth_args(subparsers):
+    return subparsers.add_parser(
+        "oauth",
+        description="Log in to Qobuz in your browser and save the login.",
+        help="log in with your browser",
+    )
+
+
 def add_common_arg(custom_parser, default_folder, default_quality):
     custom_parser.add_argument(
         "-d",
@@ -165,6 +173,7 @@ def qobuz_dl_args(
     interactive = fun_args(subparsers, default_limit)
     download = dl_args(subparsers)
     lucky = lucky_args(subparsers)
+    oauth_args(subparsers)
     [
         add_common_arg(i, default_folder, default_quality)
         for i in (interactive, download, lucky)

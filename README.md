@@ -30,7 +30,7 @@ pip3 install --upgrade qobuz-dl
 pip3 install windows-curses
 pip3 install --upgrade qobuz-dl
 ```
-#### Run qobuz-dl and enter your credentials
+#### Run qobuz-dl and log in with your browser
 ##### Linux / MAC OS
 ```
 qobuz-dl
@@ -40,7 +40,7 @@ qobuz-dl
 qobuz-dl.exe
 ```
 
-> If something fails, run `qobuz-dl -r` to reset your config file.
+> If your login expired, run `qobuz-dl oauth`. If something else fails, run `qobuz-dl -r` to reset your config file.
 
 ## Examples
 
@@ -158,12 +158,11 @@ from qobuz_dl.core import QobuzDL
 
 logging.basicConfig(level=logging.INFO)
 
-email = "your@email.com"
-password = "your_password"
+token = "your_user_auth_token"
 
 qobuz = QobuzDL()
 qobuz.get_tokens() # get 'app_id' and 'secrets' attrs
-qobuz.initialize_client(email, password, qobuz.app_id, qobuz.secrets)
+qobuz.initialize_client(token, qobuz.app_id, qobuz.secrets)
 
 qobuz.handle_url("https://play.qobuz.com/album/va4j3hdlwaubc")
 ```

@@ -1,5 +1,4 @@
 import configparser
-import hashlib
 import logging
 import glob
 import os
@@ -10,6 +9,14 @@ from qobuz_dl.color import GREEN, RED, YELLOW
 from qobuz_dl.commands import qobuz_dl_args
 from qobuz_dl.core import QobuzDL
 from qobuz_dl.downloader import DEFAULT_FOLDER, DEFAULT_TRACK
+from qobuz_dl.exceptions import (
+    AuthenticationError,
+    IneligibleError,
+    InvalidAppIdError,
+    InvalidAppSecretError,
+)
+from qobuz_dl.oauth import get_code_from_browser
+from qobuz_dl.qopy import exchange_oauth_code
 
 logging.basicConfig(
     level=logging.INFO,
@@ -26,12 +33,49 @@ CONFIG_FILE = os.path.join(CONFIG_PATH, "config.ini")
 QOBUZ_DB = os.path.join(CONFIG_PATH, "qobuz_dl.db")
 
 
+def _write_config(config, config_file):
+    # The config holds the login token: only the owner may read it
+    tmp_file = config_file + ".tmp"
+    fd = os.open(tmp_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        os.chmod(tmp_file, 0o600)
+        config.write(f)
+    os.replace(tmp_file, config_file)
+
+
+def _login(config_file):
+    """Log in with the browser and save the token to the config file."""
+    logging.info(f"{YELLOW}Getting tokens. Please wait...")
+    bundle = Bundle()
+    app_id = str(bundle.get_app_id())
+    code = get_code_from_browser(app_id)
+    token = exchange_oauth_code(code, app_id, bundle.get_private_key())
+
+    config = configparser.ConfigParser(interpolation=None)
+    config.read(config_file)
+    config["DEFAULT"]["user_auth_token"] = token
+    config["DEFAULT"]["app_id"] = app_id
+    config["DEFAULT"]["secrets"] = ",".join(bundle.get_secrets().values())
+    # Leftovers of the old login, which Qobuz no longer accepts
+    config.remove_option("DEFAULT", "email")
+    config.remove_option("DEFAULT", "password")
+    _write_config(config, config_file)
+    logging.info(f"{GREEN}Login saved.")
+
+
+def _show_config():
+    print(f"Configuration: {CONFIG_FILE}\nDatabase: {QOBUZ_DB}\n---")
+    config = configparser.ConfigParser(interpolation=None)
+    config.read(CONFIG_FILE)
+    for key, value in config["DEFAULT"].items():
+        if key in ("user_auth_token", "password", "secrets") and value:
+            value = "<hidden>"
+        print(f"{key} = {value}")
+
+
 def _reset_config(config_file):
     logging.info(f"{YELLOW}Creating config file: {config_file}")
-    config = configparser.ConfigParser()
-    config["DEFAULT"]["email"] = input("Enter your email:\n- ")
-    password = input("Enter your password\n- ")
-    config["DEFAULT"]["password"] = hashlib.md5(password.encode("utf-8")).hexdigest()
+    config = configparser.ConfigParser(interpolation=None)
     config["DEFAULT"]["default_folder"] = (
         input("Folder for downloads (leave empty for default 'Qobuz Downloads')\n- ")
         or "Qobuz Downloads"
@@ -52,20 +96,16 @@ def _reset_config(config_file):
     config["DEFAULT"]["embed_art"] = "false"
     config["DEFAULT"]["no_cover"] = "false"
     config["DEFAULT"]["no_database"] = "false"
-    logging.info(f"{YELLOW}Getting tokens. Please wait...")
-    bundle = Bundle()
-    config["DEFAULT"]["app_id"] = str(bundle.get_app_id())
-    config["DEFAULT"]["secrets"] = ",".join(bundle.get_secrets().values())
     config["DEFAULT"]["folder_format"] = DEFAULT_FOLDER
     config["DEFAULT"]["track_format"] = DEFAULT_TRACK
     config["DEFAULT"]["smart_discography"] = "false"
-    with open(config_file, "w") as configfile:
-        config.write(configfile)
+    _write_config(config, config_file)
     logging.info(
         f"{GREEN}Config file updated. Edit more options in {config_file}"
         "\nso you don't have to call custom flags every time you run "
         "a qobuz-dl command."
     )
+    _login(config_file)
 
 
 def _remove_leftovers(directory):
@@ -101,23 +141,38 @@ def _handle_commands(qobuz, arguments):
 
 
 def _initial_checks():
+    """Return True if this run created the config file (and logged in)."""
+    created = False
     if not os.path.isdir(CONFIG_PATH) or not os.path.isfile(CONFIG_FILE):
         os.makedirs(CONFIG_PATH, exist_ok=True)
         _reset_config(CONFIG_FILE)
+        created = True
 
     if len(sys.argv) < 2:
         sys.exit(qobuz_dl_args().print_help())
 
+    return created
+
 
 def main():
-    _initial_checks()
+    try:
+        _run()
+    except (
+        AuthenticationError,
+        IneligibleError,
+        InvalidAppIdError,
+        InvalidAppSecretError,
+    ) as error:
+        sys.exit(f"{RED}{error}")
 
-    config = configparser.ConfigParser()
+
+def _run():
+    just_logged_in = _initial_checks()
+
+    config = configparser.ConfigParser(interpolation=None)
     config.read(CONFIG_FILE)
 
     try:
-        email = config["DEFAULT"]["email"]
-        password = config["DEFAULT"]["password"]
         default_folder = config["DEFAULT"]["default_folder"]
         default_limit = config["DEFAULT"]["default_limit"]
         default_quality = config["DEFAULT"]["default_quality"]
@@ -128,14 +183,10 @@ def main():
         embed_art = config.getboolean("DEFAULT", "embed_art")
         no_cover = config.getboolean("DEFAULT", "no_cover")
         no_database = config.getboolean("DEFAULT", "no_database")
-        app_id = config["DEFAULT"]["app_id"]
         smart_discography = config.getboolean("DEFAULT", "smart_discography")
         folder_format = config["DEFAULT"]["folder_format"]
         track_format = config["DEFAULT"]["track_format"]
 
-        secrets = [
-            secret for secret in config["DEFAULT"]["secrets"].split(",") if secret
-        ]
         arguments = qobuz_dl_args(
             default_quality, default_limit, default_folder
         ).parse_args()
@@ -151,10 +202,7 @@ def main():
         sys.exit(_reset_config(CONFIG_FILE))
 
     if arguments.show_config:
-        print(f"Configuation: {CONFIG_FILE}\nDatabase: {QOBUZ_DB}\n---")
-        with open(CONFIG_FILE, "r") as f:
-            print(f.read())
-        sys.exit()
+        sys.exit(_show_config())
 
     if arguments.purge:
         try:
@@ -162,6 +210,19 @@ def main():
         except FileNotFoundError:
             pass
         sys.exit(f"{GREEN}The database was deleted.")
+
+    if arguments.command == "oauth":
+        if not just_logged_in:
+            _login(CONFIG_FILE)
+        return
+
+    if not config["DEFAULT"].get("user_auth_token"):
+        _login(CONFIG_FILE)
+        config.read(CONFIG_FILE)
+
+    token = config["DEFAULT"]["user_auth_token"]
+    app_id = config["DEFAULT"]["app_id"]
+    secrets = [s for s in config["DEFAULT"]["secrets"].split(",") if s]
 
     qobuz = QobuzDL(
         arguments.directory,
@@ -177,7 +238,7 @@ def main():
         track_format=arguments.track_format or track_format,
         smart_discography=arguments.smart_discography or smart_discography,
     )
-    qobuz.initialize_client(email, password, app_id, secrets)
+    qobuz.initialize_client(token, app_id, secrets)
 
     _handle_commands(qobuz, arguments)
 
