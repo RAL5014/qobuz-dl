@@ -9,6 +9,7 @@ from pathvalidate import sanitize_filename
 from qobuz_dl.bundle import Bundle
 from qobuz_dl import downloader, qopy
 from qobuz_dl.color import CYAN, OFF, RED, YELLOW, DF, RESET
+from qobuz_dl.convert import alac_folder, convert_paths
 from qobuz_dl.exceptions import NonStreamable
 from qobuz_dl.db import create_db, handle_download_id
 from qobuz_dl.utils import (
@@ -51,6 +52,8 @@ class QobuzDL:
         folder_format=downloader.DEFAULT_FOLDER,
         track_format=downloader.DEFAULT_TRACK,
         smart_discography=False,
+        convert_alac=False,
+        alac_directory="",
     ):
         self.directory = create_and_return_dir(directory)
         self.quality = quality
@@ -67,6 +70,8 @@ class QobuzDL:
         self.folder_format = folder_format
         self.track_format = track_format
         self.smart_discography = smart_discography
+        self.convert_alac = convert_alac
+        self.alac_directory = alac_folder(self.directory, alac_directory)
 
     def initialize_client(self, token, app_id, secrets):
         self.client = qopy.Client(token, app_id, secrets)
@@ -104,6 +109,9 @@ class QobuzDL:
             dloader.download_id_by_type(not album)
             if not dloader.failed_tracks:
                 handle_download_id(self.downloads_db, item_id, add_id=True)
+            if self.convert_alac and dloader.folder and int(self.quality) != 5:
+                logger.info(f"\n{YELLOW}Converting to ALAC")
+                convert_paths([dloader.folder], self.alac_directory, self.directory)
         except (requests.exceptions.RequestException, NonStreamable) as e:
             logger.error(f"{RED}Error getting release: {e}. Skipping...")
 

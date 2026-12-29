@@ -7,6 +7,7 @@ import sys
 from qobuz_dl.bundle import Bundle
 from qobuz_dl.color import GREEN, RED, YELLOW
 from qobuz_dl.commands import qobuz_dl_args
+from qobuz_dl.convert import convert_paths
 from qobuz_dl.core import QobuzDL
 from qobuz_dl.downloader import DEFAULT_FOLDER, DEFAULT_TRACK
 from qobuz_dl.exceptions import (
@@ -17,6 +18,7 @@ from qobuz_dl.exceptions import (
 )
 from qobuz_dl.oauth import get_code_from_browser
 from qobuz_dl.qopy import exchange_oauth_code
+from qobuz_dl.verify import verify_paths
 
 logging.basicConfig(
     level=logging.INFO,
@@ -93,7 +95,7 @@ def _reset_config(config_file):
     config["DEFAULT"]["albums_only"] = "false"
     config["DEFAULT"]["no_fallback"] = "false"
     config["DEFAULT"]["og_cover"] = "false"
-    config["DEFAULT"]["embed_art"] = "false"
+    config["DEFAULT"]["embed_art"] = "true"
     config["DEFAULT"]["no_cover"] = "false"
     # Existing files are skipped anyway. The ID database would also block
     # releases whose files are incomplete or gone.
@@ -101,6 +103,9 @@ def _reset_config(config_file):
     config["DEFAULT"]["folder_format"] = DEFAULT_FOLDER
     config["DEFAULT"]["track_format"] = DEFAULT_TRACK
     config["DEFAULT"]["smart_discography"] = "false"
+    config["DEFAULT"]["convert_alac"] = "false"
+    # empty: next to the download folder, with " ALAC" added to its name
+    config["DEFAULT"]["alac_folder"] = ""
     _write_config(config, config_file)
     logging.info(
         f"{GREEN}Config file updated. Edit more options in {config_file}"
@@ -186,11 +191,14 @@ def _run():
         no_cover = config.getboolean("DEFAULT", "no_cover")
         no_database = config.getboolean("DEFAULT", "no_database")
         smart_discography = config.getboolean("DEFAULT", "smart_discography")
+        # not in config files of older versions
+        convert_alac = config.getboolean("DEFAULT", "convert_alac", fallback=False)
+        alac_folder = config["DEFAULT"].get("alac_folder", "")
         folder_format = config["DEFAULT"]["folder_format"]
         track_format = config["DEFAULT"]["track_format"]
 
         arguments = qobuz_dl_args(
-            default_quality, default_limit, default_folder
+            default_quality, default_limit, default_folder, alac_folder
         ).parse_args()
     except (KeyError, UnicodeDecodeError, configparser.Error) as error:
         arguments = qobuz_dl_args().parse_args()
@@ -212,6 +220,18 @@ def _run():
         except FileNotFoundError:
             pass
         sys.exit(f"{GREEN}The database was deleted.")
+
+    if arguments.command in ("verify", "convert"):
+        try:
+            if arguments.command == "verify":
+                success = verify_paths(arguments.PATH, arguments.add_md5)
+            else:
+                success = convert_paths(
+                    arguments.PATH, arguments.output, default_folder
+                )
+            sys.exit(0 if success else 1)
+        except KeyboardInterrupt:
+            sys.exit(f"{RED}Interrupted by user")
 
     if arguments.command == "oauth":
         if not just_logged_in:
@@ -239,6 +259,8 @@ def _run():
         folder_format=arguments.folder_format or folder_format,
         track_format=arguments.track_format or track_format,
         smart_discography=arguments.smart_discography or smart_discography,
+        convert_alac=arguments.alac or convert_alac,
+        alac_directory=alac_folder,
     )
     qobuz.initialize_client(token, app_id, secrets)
 

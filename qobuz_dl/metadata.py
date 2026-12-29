@@ -63,15 +63,24 @@ def _format_genres(genres: list) -> str:
     return ", ".join(no_repeats)
 
 
+def find_cover(root_dir):
+    """Path of the downloaded cover, or None. Albums with several discs keep it
+    one level above the "Disc N" folder."""
+    folders = [root_dir]
+    if os.path.basename(root_dir).startswith("Disc "):
+        folders.append(os.path.dirname(root_dir))
+    for folder in folders:
+        cover = os.path.join(folder, "cover.jpg")
+        if os.path.isfile(cover):
+            return cover
+    return None
+
+
 def _embed_flac_img(root_dir, audio: FLAC):
-    emb_image = os.path.join(root_dir, "cover.jpg")
-    multi_emb_image = os.path.join(
-        os.path.abspath(os.path.join(root_dir, os.pardir)), "cover.jpg"
-    )
-    if os.path.isfile(emb_image):
-        cover_image = emb_image
-    else:
-        cover_image = multi_emb_image
+    cover_image = find_cover(root_dir)
+    if not cover_image:
+        logger.info("No cover.jpg found, nothing to embed")
+        return
 
     try:
         # rest of the metadata still gets embedded
@@ -88,22 +97,21 @@ def _embed_flac_img(root_dir, audio: FLAC):
         image.desc = "cover"
         with open(cover_image, "rb") as img:
             image.data = img.read()
+        # replace pictures that are already in the file
+        audio.clear_pictures()
         audio.add_picture(image)
     except Exception as e:
         logger.error(f"Error embedding image: {e}", exc_info=True)
 
 
 def _embed_id3_img(root_dir, audio: id3.ID3):
-    emb_image = os.path.join(root_dir, "cover.jpg")
-    multi_emb_image = os.path.join(
-        os.path.abspath(os.path.join(root_dir, os.pardir)), "cover.jpg"
-    )
-    if os.path.isfile(emb_image):
-        cover_image = emb_image
-    else:
-        cover_image = multi_emb_image
+    cover_image = find_cover(root_dir)
+    if not cover_image:
+        logger.info("No cover.jpg found, nothing to embed")
+        return
 
     with open(cover_image, "rb") as cover:
+        audio.delall("APIC")
         audio.add(id3.APIC(3, "image/jpeg", 3, "", cover.read()))
 
 

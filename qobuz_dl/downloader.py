@@ -10,6 +10,8 @@ from tqdm import tqdm
 import qobuz_dl.metadata as metadata
 from qobuz_dl.color import OFF, GREEN, RED, YELLOW, CYAN
 from qobuz_dl.exceptions import NonStreamable
+from qobuz_dl.finder_icon import set_finder_icon
+from qobuz_dl.verify import DamagedFile, check_frames, verify_file
 
 QL_DOWNGRADE = "FormatRestrictedByFormatAvailability"
 # used in case of error
@@ -60,6 +62,7 @@ class Download:
         self.folder_format = folder_format or DEFAULT_FOLDER
         self.track_format = track_format or DEFAULT_TRACK
         self.failed_tracks = []
+        self.folder = None
 
     def download_id_by_type(self, track=True):
         if not track:
@@ -105,6 +108,7 @@ class Download:
         sanitized_title = sanitize_filepath(folder_format.format(**album_attr))
         dirn = os.path.join(self.path, sanitized_title)
         os.makedirs(dirn, exist_ok=True)
+        self.folder = dirn
 
         if self.no_cover:
             logger.info(f"{OFF}Skipping cover")
@@ -165,6 +169,7 @@ class Download:
 
             dirn = os.path.join(self.path, sanitized_title)
             os.makedirs(dirn, exist_ok=True)
+            self.folder = dirn
             if self.no_cover:
                 logger.info(f"{OFF}Skipping cover")
             else:
@@ -199,16 +204,22 @@ class Download:
             + "\nRun the same command again later to get only these."
         )
 
-    def _download_with_retries(self, url, filename, track_id):
+    def _download_with_retries(self, url, filename, track_id, is_mp3=False):
         """Qobuz's servers sometimes close the connection after one byte.
-        Try again with a fresh URL. Returns False if every attempt failed.
+        Try again with a fresh URL, also if the received FLAC file is damaged.
+        Returns False if every attempt failed.
         """
         for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
             try:
                 if attempt > 1:
                     url = self.client.get_track_url(track_id, self.quality)["url"]
                 tqdm_download(url, filename, filename)
+                if not is_mp3:
+                    check_frames(filename)
                 return True
+            except DamagedFile as e:
+                os.remove(filename)
+                reason = str(e)
             except (requests.exceptions.RequestException, KeyError) as e:
                 # Only the error type: the message can contain the signed URL
                 reason = type(e).__name__
@@ -260,13 +271,20 @@ class Download:
             logger.info(f"{OFF}{track_title} was already downloaded")
             return
 
-        if not self._download_with_retries(url, filename, track_metadata["id"]):
+        if not self._download_with_retries(
+            url, filename, track_metadata["id"], is_mp3
+        ):
             failed = os.path.basename(final_file)
             if multiple:
                 failed = f"Disc {multiple}/{failed}"
             logger.error(f"{RED}Skipping {failed}")
             self.failed_tracks.append(failed)
             return
+        if not is_mp3:
+            try:
+                verify_file(filename, add_md5=True)
+            except (DamagedFile, OSError) as e:
+                logger.error(f"{RED}Could not check the audio or store its MD5: {e}")
         tag_function = metadata.tag_mp3 if is_mp3 else metadata.tag_flac
         try:
             tag_function(
@@ -280,6 +298,13 @@ class Download:
             )
         except Exception as e:
             logger.error(f"{RED}Error tagging the file: {e}", exc_info=True)
+            return
+        self._set_icon(root_dir, final_file)
+
+    def _set_icon(self, root_dir, path):
+        cover = metadata.find_cover(root_dir) if self.embed_art else None
+        if cover:
+            set_finder_icon(cover, path)
 
     @staticmethod
     def _get_filename_attr(artist, track_metadata, track_title):

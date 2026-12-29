@@ -57,7 +57,7 @@ Download multiple URLs from text file
 ```
 qobuz-dl dl this_txt_file_has_urls.txt
 ```
-Download albums from a label and also embed cover art images into the downloaded files
+Download albums from a label and also embed cover art images into the downloaded files (new config files have this turned on: `embed_art = true`). On macOS the cover also becomes the Finder icon of the files
 ```
 qobuz-dl dl https://play.qobuz.com/label/7526 --embed-art
 ```
@@ -118,6 +118,28 @@ qobuz-dl lucky jay z story of oj --type track --no-cover
 ```
 
 Run `qobuz-dl lucky --help` for more info.
+
+### Verify
+Downloaded FLAC files are checked for damage and downloaded again if necessary. Then the MD5 of the audio, which Qobuz leaves empty, is stored in the file (needs macOS or the `flac` program). Check your files at any time
+```
+qobuz-dl verify
+```
+Check a folder and add the MD5 to files that have none
+```
+qobuz-dl verify path/to/folder --add-md5
+```
+
+### Convert to ALAC
+Convert all downloaded FLAC files to ALAC for Apple software (macOS only). The audio stays bit-identical, tags and cover are kept, and both are checked for every file. The FLAC files are not changed, the new files go to a folder of their own
+```
+qobuz-dl convert
+```
+Convert every new download automatically: use `--alac` or set `convert_alac = true` in the config file. `alac_folder` in the config file sets the folder for the ALAC files (empty: the download folder with " ALAC" added to its name)
+
+Convert one album to another folder
+```
+qobuz-dl convert path/to/album -o path/to/output
+```
 
 ### Other
 Reset your config file

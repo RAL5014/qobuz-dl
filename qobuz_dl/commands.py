@@ -1,5 +1,7 @@
 import argparse
 
+from qobuz_dl.convert import alac_folder
+
 
 def fun_args(subparsers, default_limit):
     interactive = subparsers.add_parser(
@@ -63,6 +65,49 @@ def oauth_args(subparsers):
     )
 
 
+def verify_args(subparsers, default_folder):
+    verify = subparsers.add_parser(
+        "verify",
+        description="Check FLAC and converted ALAC files for damage (MP3 files are ignored).",
+        help="check FLAC and ALAC files for damage",
+    )
+    verify.add_argument(
+        "PATH",
+        nargs="*",
+        default=[default_folder],
+        help=f'files or folders (default: "{default_folder}")',
+    )
+    verify.add_argument(
+        "--add-md5",
+        action="store_true",
+        help="store the MD5 of the audio in files that have none",
+    )
+    return verify
+
+
+def convert_args(subparsers, default_folder, default_alac_folder):
+    convert = subparsers.add_parser(
+        "convert",
+        description="Convert FLAC files to ALAC (.m4a) without any loss, including "
+        "tags and cover. The FLAC files are not changed. Needs macOS.",
+        help="convert FLAC files to ALAC",
+    )
+    convert.add_argument(
+        "PATH",
+        nargs="*",
+        default=[default_folder],
+        help=f'files or folders (default: "{default_folder}")',
+    )
+    convert.add_argument(
+        "-o",
+        "--output",
+        metavar="PATH",
+        default=alac_folder(default_folder, default_alac_folder),
+        help='folder for the ALAC files (default: "%(default)s")',
+    )
+    return convert
+
+
 def add_common_arg(custom_parser, default_folder, default_quality):
     custom_parser.add_argument(
         "-d",
@@ -108,6 +153,11 @@ def add_common_arg(custom_parser, default_folder, default_quality):
         "--no-cover", action="store_true", help="don't download cover art"
     )
     custom_parser.add_argument(
+        "--alac",
+        action="store_true",
+        help="also convert the downloaded FLAC files to ALAC (macOS only)",
+    )
+    custom_parser.add_argument(
         "--no-db", action="store_true", help="don't call the database"
     )
     custom_parser.add_argument(
@@ -138,7 +188,10 @@ def add_common_arg(custom_parser, default_folder, default_quality):
 
 
 def qobuz_dl_args(
-    default_quality=6, default_limit=20, default_folder="Qobuz Downloads"
+    default_quality=6,
+    default_limit=20,
+    default_folder="Qobuz Downloads",
+    default_alac_folder="",
 ):
     parser = argparse.ArgumentParser(
         prog="qobuz-dl",
@@ -174,6 +227,8 @@ def qobuz_dl_args(
     download = dl_args(subparsers)
     lucky = lucky_args(subparsers)
     oauth_args(subparsers)
+    verify_args(subparsers, default_folder)
+    convert_args(subparsers, default_folder, default_alac_folder)
     [
         add_common_arg(i, default_folder, default_quality)
         for i in (interactive, download, lucky)
